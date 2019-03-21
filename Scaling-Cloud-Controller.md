@@ -1,7 +1,7 @@
 # UNDER CONSTRUCTION
 
 # Scaling Cloud Controller
-The purpose of this document is to provide operators with guidance on knowing how and when to scale the jobs within capi-release. It is broken down by BOSH job (e.g. `cloud_controller_ng`) and highlights some of the key metrics and heuristics we have found helpful for operating Cloud Controllers.
+The purpose of this document is to provide operators with guidance on knowing how and when to scale the jobs within capi-release. It is broken down by BOSH job (e.g. `cloud_controller_ng`) and highlights some of the key metrics, heuristics, and logs we have found helpful. These lists are not exhaustive by any means, but should serve as a good place to start.
 
 As always, suggestions and contributions to this document are welcome!
 
@@ -19,6 +19,10 @@ The `cloud_controller_ng` Ruby process can be considered the _main_ job in capi-
 ##### Heuristics
 * Average response latency
 * Degraded web UI responsiveness or timeouts
+
+##### Logs
+* `/var/vcap/sys/log/cloud_controller_ng/cloud_controller_ng.log`
+* `/var/vcap/sys/log/cloud_controller_ng/nginx-access.log`
 
 #### How to scale
 Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed.
@@ -39,6 +43,9 @@ Colloquially known as "local workers," this job is primarily responsible for han
 * `cf push` is intermittently failing
 * `cf push` average time is elevated
 
+##### Logs
+* `/var/vcap/sys/log/cloud_controller_ng/cloud_controller_ng.log`
+
 #### How to scale
 Because local workers are colocated with the Cloud Controller API job, they are scaled horizontally along with the API.
 
@@ -54,6 +61,9 @@ Colloquially known as "generic workers" or just "workers", this job (and VM) is 
 * `cf delete-org ORG_NAME` appears to leave its contained resources around for a long time
 * Users report slow deletes for other resources
 * cf-acceptance-tests succeed generally, but fail during cleanup
+
+##### Logs
+* `/var/vcap/sys/log/cloud_controller_worker/cloud_controller_worker.log`
 
 #### How to scale
 The cc-worker VM can safely scale horizontally in all deployments, but if your worker VMs have CPU/memory headroom you can also use the `cc.jobs.generic.number_of_workers` BOSH property to increase the number of worker processes on each VM.
@@ -71,6 +81,10 @@ The `cloud_controller_clock` runs Diego sync process and schedules periodic back
 * The Diego Desired LRP count is larger than the total process instance count reported via the Cloud Controller APIs
 * Deployments are slow to increase and decrease instance count
 
+##### Logs
+* `/var/vcap/sys/log/cloud_controller_clock/cloud_controller_clock.log`
+* `/var/vcap/sys/log/cc_deployment_updater/cc_deployment_updater.log`
+
 #### How to scale
 Both of these jobs are singletons (only a single instance is active), so extra instances are for failover HA rather than scalability. Performance issues are likely due to database overloading or greedy neighbors on the scheduler VM.
 
@@ -86,6 +100,9 @@ The internal [WebDAV](http://www.webdav.org/) blobstore that comes included with
 * `cf push` is intermittently failing
 * `cf push` average time is elevated
 * App droplet downloads are timing out/failing on Diego
+
+##### Logs
+* `/var/vcap/sys/log/blobstore/internal_access.log`
 
 #### How to scale
 The internal WebDAV blobstore **cannot be scaled horizontally**, not even for availability purposes because of its reliance on the `singleton-blobstore` VM's persistent disk for file storage. For this reason, it is [not recommended](https://docs.cloudfoundry.org/concepts/high-availability.html#blobstore) for environments that require high availability. For these environments we recommend an [external blobstore](https://docs.cloudfoundry.org/deploying/common/cc-blobstore-config.html) be used.
