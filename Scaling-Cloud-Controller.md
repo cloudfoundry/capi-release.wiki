@@ -1,131 +1,95 @@
 # UNDER CONSTRUCTION
 
 # Scaling Cloud Controller
+The purpose of this document is to provide operators with guidance on knowing how and when to scale the jobs within capi-release. It is broken down by BOSH job (e.g. `cloud_controller_ng`) and highlights some of the key metrics and heuristics we have found helpful for operating Cloud Controllers.
+
+As always, suggestions and contributions to this document are welcome!
 
 ## Jobs [cf-deployment instance group]
 ### cloud_controller_ng [api]
-The main cloud controller API job is the cloud_controller_ng ruby server process.
-#### When to scale
+The `cloud_controller_ng` Ruby process can be considered the _main_ job in capi-release. It, along with `nginx_cc`, powers the Cloud Controller API that all users of Cloud Foundry interact with. In addition to serving external clients (e.g. the cf cli, web UIs, log/metrics aggregators), `cloud_controller_ng` also provides APIs for internal components within Cloud Foundry, such as the Loggregator and Networking subsystems.
 
+#### When to scale
 ##### Key Metrics
 * `cc.requests.outstanding` is at or consistently near 20
-* `system.cpu.user` is above 0.85 utilization of a single core on the api vm (see note on bosh cpu values)
+* `system.cpu.user` is above 0.85 utilization of a single core on the api vm (see note on BOSH cpu values)
 * `cc.vitals.cpu_load_avg` is 1 or higher
 * `cc.vitals.uptime` is consistently low indicating frequent restarts (possibly due to memory pressure)
 
-##### Other Heuristics
+##### Heuristics
 * Average response latency
 * Degraded web UI responsiveness or timeouts
 
 #### How to scale
-
 Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed.
 
-In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over 75% can be considered overloaded. When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will exacerbate the problem.
+In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over ~80% can be considered overloaded (see footnote). When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will only exacerbate the problem.
 
-Cloud Controllers API VMs should primarily be scaled horizontally. Scaling up the number of cores on a single VM is not helpful because of Ruby's Global Interpreter Lock (GIL). This limits the cloud_controller_ng process so that it can only effectively use a single CPU core on a multi-core machine.
-
-If the Cloud Controller is appropriately provisioned in terms of CPU
+Cloud Controllers API VMs should primarily be scaled horizontally. Scaling up the number of cores on a single VM is not helpful because of Ruby's Global Interpreter Lock (GIL). This limits the `cloud_controller_ng` process so that it can only effectively use a single CPU core on a multi-core machine.
 
 ### cloud_controller_worker_local [api]
-Colloquially known as "local workers," this job is primarily responsible for handling app package bits uploaded to the API VMs during `cf push`.
+Colloquially known as "local workers," this job is primarily responsible for handling files uploaded to the API VMs during `cf push` (e.g. `packages`, `droplets`, resource matching).
+
+#### When to scale
+##### Key Metrics
+* `cc.job_queue_length.cc-<VM_NAME>-<VM_INDEX>` (ie. `cc.job_queue_length.cc-api-0`) is continuously growing
+* `cc.job_queue_length.total` is continuously growing
 
 ##### Heuristics
 * `cf push` is intermittently failing
 * `cf push` average time is elevated
 
-##### Metrics
-* `cc.job_queue_length.cc-<VM_NAME>-<VM_INDEX>` ie `cc.job_queue_length.cc-api-<VM_INDEX>` is continuously growing
-* `cc.job_queue_length.total` is continuously growing
-
 #### How to scale
-Because these are colocated with the Cloud Controller API job, they should be scaled horizontally with the API.
+Because local workers are colocated with the Cloud Controller API job, they are scaled horizontally along with the API.
 
 ### cloud_controller_worker [cc-worker]
-Colloquially known as "workers", this job (and VM) is responsible for handling asynchronous work, batch deletes, and other
-things scheduled by the clock.
+Colloquially known as "generic workers" or just "workers", this job (and VM) is responsible for handling asynchronous work, batch deletes, and other periodic tasks scheduled by the `cloud_controller_clock`.
+
+#### When to scale
+##### Key Metrics
+* `cc.job_queue_length.cc-<VM_TYPE>-<VM_INDEX>` (ie. `cc.job_queue_length.cc-cc-worker-0`) is continuously growing
+* `cc.job_queue_length.total` is continuously growing
 
 ##### Heuristics
 * `cf delete-org ORG_NAME` appears to leave its contained resources around for a long time
 * Users report slow deletes for other resources
 * cf-acceptance-tests succeed generally, but fail during cleanup
 
-##### Metrics
-* `cc.job_queue_length.cc-<VM_TYPE>-<VM_INDEX>` ie `cc.job_queue_length.cc-cc-worker-<VM_INDEX>` is continuously growing
-* `cc.job_queue_length.total` is continuously growing
-
 #### How to scale
-cc-worker can safely scale horizontally in all deployments, but if your worker VMs have CPU/memory headroom you can also increase `cc.jobs.generic.number_of_workers` to increase the number of worker processes on each cc-worker VM.
+The cc-worker VM can safely scale horizontally in all deployments, but if your worker VMs have CPU/memory headroom you can also use the `cc.jobs.generic.number_of_workers` BOSH property to increase the number of worker processes on each VM.
 
 ### cloud_controller_clock and cc_deployment_updater [scheduler]
-The clock runs Diego sync process and schedules periodic background jobs. The deployment updater scales up new processes during v3 rolling deployments and scales down old ones.
+The `cloud_controller_clock` runs Diego sync process and schedules periodic background jobs. The `cc_deployment_updater` is responsible for handling v3 [rolling app deployments](https://docs.cloudfoundry.org/devguide/deploy-apps/rolling-deploy.html).
+
+#### When to scale
+##### Key Metrics
+* `cc.Diego_sync.duration` is continuously increasing over time
+* `system.cpu.user` is above 80% on the scheduler VM
 
 ##### Heuristics
-* Diego domains are frequently unfresh
-* Your LRP count is larger than your process instance count
+* Diego domains are [frequently unfresh](https://github.com/cloudfoundry/bbs/blob/master/doc/domains.md#domain-freshness)
+* The Diego Desired LRP count is larger than the total process instance count reported via the Cloud Controller APIs
 * Deployments are slow to increase and decrease instance count
-
-##### Metrics
-* `cc.Diego_sync.duration` is continuously increasing over time
-* `system.cpu.user` is above 75% on the scheduler VM
 
 #### How to scale
 Both of these jobs are singletons (only a single instance is active), so extra instances are for failover HA rather than scalability. Performance issues are likely due to database overloading or greedy neighbors on the scheduler VM.
 
+### blobstore_nginx [singleton-blobstore]
+The internal [WebDAV](http://www.webdav.org/) blobstore that comes included with CF by default. It is used by the platform to store `packages` (app bits), staged `droplets`, `buildpacks`, and cached app resources. Files are typically uploaded to the internal blobstore via the Cloud Controller local workers and downloaded by Diego when app instances are started.
 
-### blobstore_nginx
+#### When to scale
+##### Key Metrics
+* `system.cpu.user` is consistently high on the singleton-blobstore VM
+* `system.disk.persistent.percent` is high indicates the blobstore is running out of room for additional files
 
+##### Heuristics
+* `cf push` is intermittently failing
+* `cf push` average time is elevated
+* App droplet downloads are timing out/failing on Diego
 
+#### How to scale
+The internal WebDAV blobstore **cannot be scaled horizontally**, not even for availability purposes because of its reliance on the `singleton-blobstore` VM's persistent disk for file storage. For this reason, it is [not recommended](https://docs.cloudfoundry.org/concepts/high-availability.html#blobstore) for environments that require high availability. For these environments we recommend an [external blobstore](https://docs.cloudfoundry.org/deploying/common/cc-blobstore-config.html) be used.
 
-Job Name
-What Do
-Relevant Metrics
-How to Scale
-cloud_controller_ng
-API
-cc.requests.outstanding
-system.cpu.user
-Database performance
+It can be scaled vertically, however, so scaling up the number of CPUs or adding faster disk storage can improve the performance of the internal WebDAV blobstore if it is under high load.
 
-
-
-Horizontally - Scale Out
-cloud_controller_worker_local_#
-File uploads (packages, droplets, buildpacks). In other words, these handle cf push.
-cf push times/failures
-cc.job_queue_length.cc-<VM_NAME>-<VM_INDEX>
-cc.job_queue_length.total
-Horizontally scale API vms. Property that controls # of local workers per API vm is not configurable in all deployments (maybe it should be?)
-cloud_controller_clock
-Runs Diego sync process.  Schedules periodic background jobs.
-cc.Diego_sync.duration
-
-bbs.Domain.cf-apps
-bbs.Domain.cf-tasks
-It is a singleton, so horizontally scaling is for HA and not for performance.  Performance issues are likely due to database overloading.
-cloud_controller_worker_#
-Runs background jobs such as delete operations and jobs scheduled by the cloud_controller_clock.
-cc.job_queue_length.cc-generic
-cc.job_queue_length.total
-Horizontally scale worker vms. Number of worker processes per vm is not configurable in all deployments, but can be configured via capi-release.
-cc_deployment_updater
-Handles rolling app deployments
-cc.deployments.update.duration
-cc.deployments.deploying
-It is a singleton, so horizontally scaling is for HA and not for performance.  Performance issues are likely due to database overloading.
-tps-watcher
-Looks for app crash events from Diego and informs Cloud Controller of them to create crash events
-None
-It is a singleton, so horizontally scaling is for HA and not for performance. Typically not scaled.
-cc-uploader
-Proxies staged droplets from Diego to Cloud Controller
-None
-Already scaled with API vms
-
-
-blobstore_nginx
-Internal WebDav blobstore
-cf push times/failures
-system.cpu.user
-It is a singleton and is not HA. Can be scaled vertically if under high CPU load. Does a lot of filesystem operations so disk latency can impact performance.
-
+High numbers of concurrent app container starts on Diego can cause stress on the blobstore. This typically can happen during upgrades in environments with a large number of apps and Diego cells. If vertically scaling the blobstore or improving its disk performance is not an option, [limiting the max number of concurrent app container starts](https://bosh.io/jobs/auctioneer?source=github.com/cloudfoundry/diego-release&version=2.29.0#p%3ddiego.auctioneer.starting_container_count_maximum) can be used as a mitigation.
