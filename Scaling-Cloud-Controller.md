@@ -4,7 +4,7 @@
 
 ## Jobs [cf-deployment instance group]
 ### cloud_controller_ng [api]
-The main cloud controller API job is the cloud_controller_ng ruby server process. 
+The main cloud controller API job is the cloud_controller_ng ruby server process.
 #### When to scale
 
 ##### Key Metrics
@@ -19,7 +19,7 @@ The main cloud controller API job is the cloud_controller_ng ruby server process
 
 #### How to scale
 
-Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed. 
+Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed.
 
 In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over 75% can be considered overloaded. When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will exacerbate the problem.
 
@@ -28,14 +28,53 @@ Cloud Controllers API VMs should primarily be scaled horizontally. Scaling up th
 If the Cloud Controller is appropriately provisioned in terms of CPU
 
 ### cloud_controller_worker_local [api]
-Colloquially known as "local workers," this job is primarily responsible for handling app package bits uploaded to the API VMs during `cf push`. 
+Colloquially known as "local workers," this job is primarily responsible for handling app package bits uploaded to the API VMs during `cf push`.
+
+##### Heuristics
+* `cf push` is intermittently failing
+* `cf push` average time is elevated
+
+##### Metrics
+* `cc.job_queue_length.cc-<VM_NAME>-<VM_INDEX>` ie `cc.job_queue_length.cc-api-<VM_INDEX>` is continuously growing
+* `cc.job_queue_length.total` is continuously growing
+
+#### How to scale
+Because these are colocated with the Cloud Controller API job, they should be scaled horizontally with the API.
+
+### cloud_controller_worker [cc-worker]
+Colloquially known as "workers", this job (and VM) is responsible for handling asynchronous work, batch deletes, and other
+things scheduled by the clock.
+
+##### Heuristics
+* `cf delete-org ORG_NAME` appears to leave its contained resources around for a long time
+* Users report slow deletes for other resources
+* cf-acceptance-tests succeed generally, but fail during cleanup
+
+##### Metrics
+* `cc.job_queue_length.cc-<VM_TYPE>-<VM_INDEX>` ie `cc.job_queue_length.cc-cc-worker-<VM_INDEX>` is continuously growing
+* `cc.job_queue_length.total` is continuously growing
+
+#### How to scale
+cc-worker can safely scale horizontally in all deployments, but if your worker VMs have CPU/memory headroom you can also increase `cc.jobs.generic.number_of_workers` to increase the number of worker processes on each cc-worker VM.
+
+### cloud_controller_clock and cc_deployment_updater [scheduler]
+The clock runs Diego sync process and schedules periodic background jobs. The deployment updater scales up new processes during v3 rolling deployments and scales down old ones.
+
+##### Heuristics
+* Diego domains are frequently unfresh
+* Your LRP count is larger than your process instance count
+* Deployments are slow to increase and decrease instance count
+
+##### Metrics
+* `cc.Diego_sync.duration` is continuously increasing over time
+* `system.cpu.user` is above 75% on the scheduler VM
+
+#### How to scale
+Both of these jobs are singletons (only a single instance is active), so extra instances are for failover HA rather than scalability. Performance issues are likely due to database overloading or greedy neighbors on the scheduler VM.
 
 
-## Scratch Area
+### blobstore_nginx
 
-##### Other Heuristics
-* `cf push` success rate
-* `cf push` average time
 
 
 Job Name
@@ -82,6 +121,8 @@ cc-uploader
 Proxies staged droplets from Diego to Cloud Controller
 None
 Already scaled with API vms
+
+
 blobstore_nginx
 Internal WebDav blobstore
 cf push times/failures
