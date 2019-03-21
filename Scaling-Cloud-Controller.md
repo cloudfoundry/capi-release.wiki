@@ -25,9 +25,9 @@ The `cloud_controller_ng` Ruby process can be considered the _main_ job in capi-
 * `/var/vcap/sys/log/cloud_controller_ng/nginx-access.log`
 
 #### How to scale
-Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed.
+Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed. Cloud Controller supports both PostgreSQL and MySQL and the ability for users to "bring their own database" so we are unable to provide specific scaling guidance for the database (see footnote [2] on database performance).
 
-In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over ~80% can be considered overloaded (see footnote [2] on database performance). When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will only exacerbate the problem.
+In CF deployments with internal MySQL clusters, a single MySQL database VM with CPU usage over ~80% can be considered overloaded. When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will only exacerbate the problem. External
 
 Cloud Controllers API VMs should primarily be scaled horizontally. Scaling up the number of cores on a single VM is not helpful because of Ruby's Global Interpreter Lock (GIL). This limits the `cloud_controller_ng` process so that it can only effectively use a single CPU core on a multi-core machine.
 
