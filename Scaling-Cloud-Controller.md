@@ -12,7 +12,7 @@ The `cloud_controller_ng` Ruby process can be considered the _main_ job in capi-
 #### When to scale
 ##### Key Metrics
 * `cc.requests.outstanding` is at or consistently near 20
-* `system.cpu.user` is above 0.85 utilization of a single core on the api vm (see note on BOSH cpu values)
+* `system.cpu.user` is above 0.85 utilization of a single core on the api vm (see footnote [1] on BOSH cpu metrics)
 * `cc.vitals.cpu_load_avg` is 1 or higher
 * `cc.vitals.uptime` is consistently low indicating frequent restarts (possibly due to memory pressure)
 
@@ -27,7 +27,7 @@ The `cloud_controller_ng` Ruby process can be considered the _main_ job in capi-
 #### How to scale
 Before and after scaling Cloud Controller API VMs, its important to verify that the CC's database is not overloaded. All Cloud Controller processes are backed by the same database (ccdb), so heavy load on the database will impact API performance regardless of the number of Cloud Controllers deployed.
 
-In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over ~80% can be considered overloaded (see footnote). When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will only exacerbate the problem.
+In CF deployments with internal MySQL clusters, 1 MySQL database VM with CPU usage over ~80% can be considered overloaded (see footnote [2] on database performance). When this happens, the MySQL VMs must be scaled up or the added load of additional Cloud Controllers will only exacerbate the problem.
 
 Cloud Controllers API VMs should primarily be scaled horizontally. Scaling up the number of cores on a single VM is not helpful because of Ruby's Global Interpreter Lock (GIL). This limits the `cloud_controller_ng` process so that it can only effectively use a single CPU core on a multi-core machine.
 
@@ -74,7 +74,7 @@ The `cloud_controller_clock` runs Diego sync process and schedules periodic back
 #### When to scale
 ##### Key Metrics
 * `cc.Diego_sync.duration` is continuously increasing over time
-* `system.cpu.user` is above 80% on the scheduler VM
+* `system.cpu.user` is high on the scheduler VM (see footnote [1] on BOSH cpu metrics)
 
 ##### Heuristics
 * Diego domains are [frequently unfresh](https://github.com/cloudfoundry/bbs/blob/master/doc/domains.md#domain-freshness)
@@ -110,3 +110,21 @@ The internal WebDAV blobstore **cannot be scaled horizontally**, not even for av
 It can be scaled vertically, however, so scaling up the number of CPUs or adding faster disk storage can improve the performance of the internal WebDAV blobstore if it is under high load.
 
 High numbers of concurrent app container starts on Diego can cause stress on the blobstore. This typically can happen during upgrades in environments with a large number of apps and Diego cells. If vertically scaling the blobstore or improving its disk performance is not an option, [limiting the max number of concurrent app container starts](https://bosh.io/jobs/auctioneer?source=github.com/cloudfoundry/diego-release&version=2.29.0#p%3ddiego.auctioneer.starting_container_count_maximum) can be used as a mitigation.
+
+
+---
+### Footnotes
+
+##### [1] BOSH CPU Metrics 
+
+BOSH system CPU metrics can be confusing. For example, running `bosh instances --vitals` will return CPU values that may look something like this:
+```
+CPU    CPU   CPU   CPU 
+Total  User  Sys   Wait
+-      2.9%  3.2%  1.3%
+```
+
+The CPU User value corresponds with the `system.cpu.user` metric that was mentioned earlier and it is **scaled by the number of CPUs** so on a 4-core `api` VM, a `cloud_controller_ng` process that is using 100% of a core will appear as using `25%` in the `system.cpu.user` metric.
+
+##### [2] Assessing Database Health
+Since Cloud Controller supports both PostgreSQL and MySQL (and the concept of "bring your own database") it is difficult for us to provide absolute guidance on what a healthy database might look like. In general we've found that high database CPU utilization is a good indicator of scaling issues, but always defer to the documentation specific to your database.
