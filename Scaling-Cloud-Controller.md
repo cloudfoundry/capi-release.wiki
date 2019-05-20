@@ -1,2 +1,2 @@
-Refer to:
-https://github.com/cloudfoundry/capi-release/blob/develop/docs/scaling_cloud_controller.md
+_Please refer to the official documentation:_
+**[Scaling Cloud Controller](https://docs.cloudfoundry.org/running/managing-cf/scaling-cloud-controller.html)**
